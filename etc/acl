@@ -20,6 +20,8 @@ export          *
 unlimited_export trusted,admin
 unlimited_search admin
 
+full_categorization trusted
+
 nodenames       trusted
 warden_alerts   trusted
 eml_rank        trusted

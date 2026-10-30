@@ -291,6 +291,7 @@ def upsert_new_event(event, attrib, ip_addr, ip_role):
 
     new_event = create_new_event(event, ip_role, get_sightings_for_nerd(attrib.get('Sighting')))
     live_till = new_event['date'] + timedelta(days=inactive_ip_lifetime)
+    tlp = new_event['tlp']
 
     # misp event updates
     updates = [
@@ -318,7 +319,7 @@ def upsert_new_event(event, attrib, ip_addr, ip_role):
             'array_upsert',
             '_threat_category',
             {'d': category_data['date'], 'c': category_data['id']},
-            [('add', 'src.misp', 1), *subcategory_updates]
+            [('add', f'src.misp/tlp-{tlp}', 1), *subcategory_updates]
         ))
 
     logger.debug(f"Updates for {ip_addr}:\n{updates}")

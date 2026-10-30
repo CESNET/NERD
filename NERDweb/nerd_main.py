@@ -964,6 +964,8 @@ sort_mapping = {
 
 
 def create_query(form):
+    tc_access = 'full' if g.ac('full_categorization') else 'public'
+
     # Prepare 'find' part of the query
     queries = []
     if form.subnet.data:
@@ -1018,9 +1020,9 @@ def create_query(form):
             elem_match.update({f"s.{form.tc_subcategory_key.data}": form.tc_subcategory_value.data})
         if form.tc_category.data:
             cat_op = '$and' if (form.tc_category_op.data == "and") else '$or'
-            query = {cat_op: [{"_threat_category_summary": {"$elemMatch": {**elem_match, "c": cat}}} for cat in form.tc_category.data]}
+            query = {cat_op: [{f"_threat_category_summary_{tc_access}": {"$elemMatch": {**elem_match, "c": cat}}} for cat in form.tc_category.data]}
         else:
-            query = {"_threat_category_summary": {"$elemMatch": elem_match}}
+            query = {f"_threat_category_summary_{tc_access}": {"$elemMatch": elem_match}}
         queries.append(query)
     if form.node.data:
         op = '$and' if (form.node_op.data == "and") else '$or'
@@ -1189,14 +1191,15 @@ def ips():
             ip['_showable_misp_events'] = showable_misp_events
 
             # Add info about threat category
+            tc_access = 'full' if g.ac('full_categorization') else 'public'
             min_confidence = float(form.tc_confidence.data) if form.tc_confidence.data else 0
-            ip['_threat_category_data_for_tags'] = create_threat_category_data_for_tags(ip.get('_threat_category_summary', []), min_confidence, 9)
+            ip['_threat_category_data_for_tags'] = create_threat_category_data_for_tags(ip.get(f'_threat_category_summary_{tc_access}', []), min_confidence, 9)
     else:
         results = None
         form.ip_list.data = ""
         if g.user and not g.ac('ipsearch'):
             flash('Insufficient permissions to search/view IPs.', 'error')
-    
+
     return render_template('ips.html', json=json, ctrydata=ctrydata, blacklist_info=blacklist_info, **locals())
 
 
@@ -1460,8 +1463,9 @@ def ip(ipaddr=None):
                 ipinfo['asns'] = asn_list
 
                 # Create threat category table
-                #threat_category_table = create_threat_category_table(ipinfo.get('_threat_category_summary', []), 0, 9)
-                threat_category_data = create_threat_category_data_for_tags(ipinfo.get('_threat_category_summary', []), 0, 9)
+                tc_access = 'full' if g.ac('full_categorization') else 'public'
+                #threat_category_table = create_threat_category_table(ipinfo.get(f'_threat_category_summary_{tc_access}', []), 0, 9)
+                threat_category_data = create_threat_category_data_for_tags(ipinfo.get(f'_threat_category_summary_{tc_access}', []), 0, 9)
 
                 # Pseudonymize node names if user is not allowed to see the original names
                 if not g.ac('nodenames'):
@@ -1808,17 +1812,19 @@ DATA_DIR = "/data/web_data"
 # List of supported files - needed to get their size for data.html template
 # (also, it's safer to check client request against a fixed set of files, rather than to check for file existence,
 # handle attempts like "../../something" etc.)
-FILES = [
+REP_FILES = [
     "ip_rep.csv",
     "bad_ips.txt",
     "bad_ips_med_conf.txt",
+]
+BL_FILES = [
+    f"bl_{cat}.txt" for cat in threat_cat_config["threat_categories"] if cat != "unknown"
+]
+TC_FILES = [
     "ip_category.csv",
     "ip_category_table.csv",
+    *BL_FILES
 ]
-
-# Add category blacklist files (created by /scripts/generate_category_blocklist.sh)
-BL_FILES = [f"bl_{cat}.txt" for cat in threat_cat_config["threat_categories"] if cat != "unknown"]
-FILES += BL_FILES
 
 @app.route('/data/')
 def data_index():
@@ -1828,9 +1834,15 @@ def data_index():
         return make_response('ERROR: Insufficient permissions', 403)
     title = "Data"
     file_sizes = {}
-    for f in FILES:
+    for f in REP_FILES:
         try:
             file_sizes[f] = os.stat(os.path.join(DATA_DIR, f)).st_size
+        except OSError:
+            file_sizes[f] = None
+    tc_access = 'full' if g.ac('full_categorization') else 'public'
+    for f in TC_FILES:
+        try:
+            file_sizes[f] = os.stat(os.path.join(DATA_DIR, f"{f}.{tc_access}")).st_size
         except OSError:
             file_sizes[f] = None
     return render_template("data.html", title=title, file_sizes=file_sizes, bl_files=BL_FILES)
@@ -1840,13 +1852,17 @@ def data_file(filename):
     if not g.ac("data"):
         log_err.log('403_unauthorized')
         return make_response('ERROR: Insufficient permissions', 403)
-    if filename not in FILES:
+    if filename in REP_FILES:
+        full_filename = filename
+    elif filename in TC_FILES:
+        full_filename = filename + '.full' if g.ac('full_categorization') else '.public'
+    else:
         return flask.abort(404)
     log_ep.log('/data/' + filename.replace('.', '_')) # replace dots with underscores, dot in event name makes problems with Munin
     try:
-        return flask.send_file(os.path.join(DATA_DIR, filename), mimetype="text/plain", as_attachment=True)
+        return flask.send_file(os.path.join(DATA_DIR, full_filename), mimetype="text/plain", as_attachment=True, download_name=filename)
     except OSError as e:
-        print(f"data_file(): Can't access file '{os.path.join(DATA_DIR, filename)}'")
+        print(f"data_file(): Can't access file '{os.path.join(DATA_DIR, full_filename)}'")
         return flask.abort(404)
 
 
@@ -1893,9 +1909,10 @@ def get_ip_info(ipaddr, full):
     if full:
         ipinfo = mongo.db.ip.find_one({'_id': ipint})
     else:
+        tc_access = 'full' if g.ac('full_categorization') else 'public'
         ipinfo = mongo.db.ip.find_one({'_id': ipint},
                                       {'rep': 1, 'fmp': 1, 'hostname': 1, 'bgppref': 1, 'ipblock': 1, 'geo': 1, 'bl': 1,
-                                       'tags': 1, '_threat_category_summary': 1})
+                                       'tags': 1, f'_threat_category_summary_{tc_access}': 1})
     if not ipinfo:
         log_err.log('404_api_ip_not_found')
         data['err_n'] = 404
@@ -2016,8 +2033,9 @@ def get_basic_info_dic(val):
 
         tags_l.append(d)
 
+    tc_access = 'full' if g.ac('full_categorization') else 'public'
     threat_category_l = []
-    for rec in val.get('_threat_category_summary', []):
+    for rec in val.get(f'_threat_category_summary_{tc_access}', []):
         threat_category_l.append({
             'role': rec['r'],
             'category': rec['c'],
@@ -2052,8 +2070,9 @@ def get_basic_info_dic_short(val):
         }
         tags_l.append(d)
 
+    tc_access = 'full' if g.ac('full_categorization') else 'public'
     threat_category_l = []
-    for rec in val.get('_threat_category_summary', []):
+    for rec in val.get(f'_threat_category_summary_{tc_access}', []):
         threat_category_l.append({
             'role': rec['r'],
             'category': rec['c'],
@@ -2181,6 +2200,8 @@ def get_full_info(ipaddr=None):
     if not ret:
         return val  # val is an error Response
 
+    tc_access = 'full' if g.ac('full_categorization') else 'public'
+
     data = {
         'ip': val['_id'],
         'rep': val.get('rep', 0.0),
@@ -2213,7 +2234,7 @@ def get_full_info(ipaddr=None):
             'subcategory': rec['s'],
             'confidence': rec['conf'],
             'sources': rec['src']
-        } for rec in val.get('_threat_category_summary', [])],
+        } for rec in val.get(f'_threat_category_summary_{tc_access}', [])],
     }
 
     return Response(json.dumps(data), 200, mimetype='application/json')
