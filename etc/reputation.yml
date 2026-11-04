@@ -2,17 +2,20 @@
 # used by the reputation module
 ---
 
-# List of enabled source modules
-# The calculation will only include data from enabled modules
-rep_enabled_modules:
-  - warden
-  - dshield
-  - blacklists
-  - otx
-  - misp
+# List of enabled sources
+# Total reputation will only include data from enabled sources
+enabled_sources:
+  public:
+    - warden
+    - dshield
+    - blacklists
+    - otx
+    - misp/tlp-clear
+  trusted:
+    - misp/tlp-green
+    #- misp/tlp-amber
 
-# Reputation parameters (per source module):
-#   triggers:        List of trigger attributes. Changes in any of these attributes will trigger reputation update (if the module is enabled).
+# Reputation parameters (per source):
 #   coef_events:     Base value for the number of events used in the non-linear transformation for computing partial reputation (optional, default=0.5).
 #   coef_detectors:  Base value for the number of detectors used in the non-linear transformation for computing partial reputation (optional, default=0.5).
 #   scale_events:    Scaling parameter for the number of events, e.g. Warden events or Dshield reports (optional, default=1).
@@ -21,9 +24,8 @@ rep_enabled_modules:
 #   history:
 #     date_range:   Limit the number of days for which to compute daily reputation before averaging (optional, default is equal to 'max_events_history' from main config).
 #     time_decay:   Can be either 'linear' (weights decrease linearly with age), 'half-life:n' (weights decrease by half each N days), or 'none' (no weights).
-rep_params:
+source_params:
   warden:
-    triggers: ["events_meta.total"]
     scale_events: 10
     scale_detectors: 2
     history:
@@ -31,14 +33,12 @@ rep_params:
       time_decay: "linear"
 
   blacklists:
-    triggers: ["bl"]
     scale_events: 20
     history:
       date_range: 1 # Only use today's data as blacklists usually already have some kind of retention policy
       time_decay: "none"
 
   dshield:
-    triggers: ["dshield"]
     scale_events: 200
     scale_detectors: 100
     trust_factor: 0.5
@@ -47,14 +47,12 @@ rep_params:
       time_decay: "linear"
 
   otx:
-    triggers: ["otx_pulses"]
     scale_events: 1
     history:
       date_range: 30
       time_decay: "linear"
 
   misp:
-    triggers: ["misp_events"]
     scale_events: 5
     history:
       date_range: 1 # Do not use history for MISP, all events are treated as if they were published today

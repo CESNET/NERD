@@ -964,8 +964,6 @@ sort_mapping = {
 
 
 def create_query(form):
-    tc_access = 'full' if g.ac('full_categorization') else 'public'
-
     # Prepare 'find' part of the query
     queries = []
     if form.subnet.data:
@@ -1011,6 +1009,7 @@ def create_query(form):
         op = '$and' if (form.cat_op.data == "and") else '$or'
         queries.append({op: [{'events.cat': cat} for cat in form.cat.data]})
     if form.tc_role.data or form.tc_category.data or form.tc_subcategory_value.data:
+        tc_access = 'full' if g.ac('full_categorization') else 'public'
         elem_match = {}
         if form.tc_confidence.data:
             elem_match.update({"conf": {"$gte": float(form.tc_confidence.data)}})
@@ -1059,6 +1058,7 @@ def ips():
         form = IPFilterForm(request.args)
     
     cfg_max_event_history = config.get('max_event_history', '?')
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
 
     # Disallow to see/search by 'misp_tlp_green' or 'misp_tlp_amber' tag if the user doesn't have permission
     if not g.ac('tlp-green'):
@@ -1086,6 +1086,8 @@ def ips():
             # Perform DB query
             results = mongo.db.ip.find(query).limit(form.limit.data)
             if sortby != "none":
+                if sortby == "rep":
+                    sortby = f"_rep_{rep_access}"
                 results.sort(sortby, 1 if form.asc.data else -1)
             results = list(results)  # Load all data now, so we are able to get number of results in template
         except pymongo.errors.ServerSelectionTimeoutError:
@@ -1194,6 +1196,9 @@ def ips():
             tc_access = 'full' if g.ac('full_categorization') else 'public'
             min_confidence = float(form.tc_confidence.data) if form.tc_confidence.data else 0
             ip['_threat_category_data_for_tags'] = create_threat_category_data_for_tags(ip.get(f'_threat_category_summary_{tc_access}', []), min_confidence, 9)
+
+            # Add reputation
+            ip['rep'] = ip.get(f'_rep_{rep_access}', 0.0)
     else:
         results = None
         form.ip_list.data = ""
@@ -1316,6 +1321,9 @@ def _format_converter(form_values):
 @app.route('/_ips_download/', methods=['POST'])
 def ips_download():
     log_ep.log('/ips_download')
+
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
+
     if g.ac('export'):
         # Get form parameters - it's send via POST, whole form as a single JSON-encoded value in 'query_data' field.
         form_values = json.loads(request.form['query_data'])
@@ -1327,6 +1335,8 @@ def ips_download():
             # Sort results as requested
             sortby = sort_mapping[form.sortby.data]
             if sortby != "none":
+                if sortby == "rep":
+                    sortby = f"_rep_{rep_access}"
                 results.sort(sortby, 1 if form.asc.data else -1).allow_disk_use(True)
             # Return max 1000 results (regardless of the 'limit' form field), unless user has 'unlimited_export' access
             if not g.ac('unlimited_export'):
@@ -1376,8 +1386,8 @@ def ips_download():
                     row_entry['event_categories_c'] = str(len(cats))
                     row_entry['event_categories'] = '|'.join(cats)
 
-                    if 'rep' in result:
-                        row_entry['rep'] = result['rep']
+                    if f'_rep_{rep_access}' in result:
+                        row_entry['rep'] = result[f'_rep_{rep_access}']
 
                     if 'bl' in result:
                         bl_data = result['bl']
@@ -1461,6 +1471,9 @@ def ip(ipaddr=None):
                             # del asn['bgppref']
                             asn_list.append(asn)
                 ipinfo['asns'] = asn_list
+
+                rep_access = 'full' if g.ac('full_reputation') else 'public'
+                ipinfo['rep'] = ipinfo.get(f'_rep_{rep_access}', 0.0)
 
                 # Create threat category table
                 tc_access = 'full' if g.ac('full_categorization') else 'public'
@@ -1666,6 +1679,9 @@ def ipblock(ipblock=None):
         title = ipblock
         rec = mongo.db.ipblock.find_one({'_id': ipblock})
         if rec is not None:
+            rep_access = 'full' if g.ac('full_reputation') else 'public'
+            rec['rep'] = rec.get(f'_rep_{rep_access}', 0.0)
+
             cursor = mongo.db.ip.find({'ipblock': ipblock}, {'_id': 1})
             rec['ips'] = []
             if cursor is not None:
@@ -1717,6 +1733,9 @@ def bgppref(bgppref=None):
         title = bgppref
         rec = mongo.db.bgppref.find_one({'_id': bgppref})
         if rec is not None:
+            rep_access = 'full' if g.ac('full_reputation') else 'public'
+            rec['rep'] = rec.get(f'_rep_{rep_access}', 0.0)
+
             cursor = mongo.db.ip.find({'bgppref': bgppref}, {'_id': 1})
             rec['ips'] = []
             for val in cursor:
@@ -1788,6 +1807,9 @@ def iplist():
         # Perform DB query
         results = mongo.db.ip.find(query, {'_id': 1}).limit(form.limit.data)
         if sortby != "none":
+            if sortby == "rep":
+                rep_access = 'full' if g.ac('full_reputation') else 'public'
+                sortby = f"_rep_{rep_access}"
             results.sort(sortby, 1 if form.asc.data else -1)
         return Response(''.join(int2ipstr(res['_id']) + '\n' for res in results), 200, mimetype='text/plain')
     except pymongo.errors.ServerSelectionTimeoutError:
@@ -1837,9 +1859,10 @@ def data_index():
         return make_response('ERROR: Insufficient permissions', 403)
     title = "Data"
     file_sizes = {}
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
     for f in REP_FILES:
         try:
-            file_sizes[f] = os.stat(os.path.join(DATA_DIR, f)).st_size
+            file_sizes[f] = os.stat(os.path.join(DATA_DIR, f"{f}.{rep_access}")).st_size
         except OSError:
             file_sizes[f] = None
     tc_access = 'full' if g.ac('full_categorization') else 'public'
@@ -1856,9 +1879,11 @@ def data_file(filename):
         log_err.log('403_unauthorized')
         return make_response('ERROR: Insufficient permissions', 403)
     if filename in REP_FILES:
-        full_filename = filename
+        rep_access = 'full' if g.ac('full_reputation') else 'public'
+        full_filename = f'{filename}.{rep_access}'
     elif filename in TC_FILES:
-        full_filename = filename + '.full' if g.ac('full_categorization') else '.public'
+        tc_access = 'full' if g.ac('full_categorization') else 'public'
+        full_filename = f'{filename}.{tc_access}'
     else:
         return flask.abort(404)
     log_ep.log('/data/' + filename.replace('.', '_')) # replace dots with underscores, dot in event name makes problems with Munin
@@ -1912,9 +1937,10 @@ def get_ip_info(ipaddr, full):
     if full:
         ipinfo = mongo.db.ip.find_one({'_id': ipint})
     else:
+        rep_access = 'full' if g.ac('full_reputation') else 'public'
         tc_access = 'full' if g.ac('full_categorization') else 'public'
         ipinfo = mongo.db.ip.find_one({'_id': ipint},
-                                      {'rep': 1, 'fmp': 1, 'hostname': 1, 'bgppref': 1, 'ipblock': 1, 'geo': 1, 'bl': 1,
+                                      {f'_rep_{rep_access}': 1, 'fmp': 1, 'hostname': 1, 'bgppref': 1, 'ipblock': 1, 'geo': 1, 'bl': 1,
                                        'tags': 1, f'_threat_category_summary_{tc_access}': 1})
     if not ipinfo:
         log_err.log('404_api_ip_not_found')
@@ -2036,7 +2062,9 @@ def get_basic_info_dic(val):
 
         tags_l.append(d)
 
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
     tc_access = 'full' if g.ac('full_categorization') else 'public'
+
     threat_category_l = []
     for rec in val.get(f'_threat_category_summary_{tc_access}', []):
         threat_category_l.append({
@@ -2048,7 +2076,7 @@ def get_basic_info_dic(val):
 
     data = {
         'ip': val['_id'],
-        'rep': val.get('rep', 0.0),
+        'rep': val.get(f'_rep_{rep_access}', 0.0),
         'fmp': val.get('fmp', {'general': 0.0}),
         'hostname': (val.get('hostname', '') or '')[::-1],
         'ipblock': val.get('ipblock', ''),
@@ -2073,7 +2101,9 @@ def get_basic_info_dic_short(val):
         }
         tags_l.append(d)
 
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
     tc_access = 'full' if g.ac('full_categorization') else 'public'
+
     threat_category_l = []
     for rec in val.get(f'_threat_category_summary_{tc_access}', []):
         threat_category_l.append({
@@ -2085,7 +2115,7 @@ def get_basic_info_dic_short(val):
 
     data = {
         'ip': val['_id'],
-        'rep': val.get('rep', 0.0),
+        'rep': val.get(f'_rep_{rep_access}', 0.0),
         'tags': tags_l,
         'threat_category': threat_category_l
     }
@@ -2128,8 +2158,9 @@ def get_ip_rep(ipaddr=None):
 
     ipint = ipstr2int(ipaddr)
 
-    # Load 'rep' field of the IP from MongoDB
-    ipinfo = mongo.db.ip.find_one({'_id': ipint}, {'rep': 1})
+    # Load reputation of the IP from MongoDB
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
+    ipinfo = mongo.db.ip.find_one({'_id': ipint}, {f'_rep_{rep_access}': 1})
     if not ipinfo:
         log_err.log('404_api_ip_not_found')
         data = {'err_n': 404, 'error': 'IP address not found', 'ip': ipaddr}
@@ -2138,7 +2169,7 @@ def get_ip_rep(ipaddr=None):
     # Return simple JSON
     data = {
         'ip': int2ipstr(ipinfo['_id']),
-        'rep': ipinfo.get('rep', 0.0),
+        'rep': ipinfo.get(f'_rep_{rep_access}', 0.0),
     }
     return Response(json.dumps(data), 200, mimetype='application/json')
 
@@ -2203,11 +2234,12 @@ def get_full_info(ipaddr=None):
     if not ret:
         return val  # val is an error Response
 
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
     tc_access = 'full' if g.ac('full_categorization') else 'public'
 
     data = {
         'ip': val['_id'],
-        'rep': val.get('rep', 0.0),
+        'rep': val.get(f'_rep_{rep_access}', 0.0),
         'fmp': val.get('fmp', {'general': 0.0}),
         'hostname': (val.get('hostname', '') or '')[::-1],
         'ipblock': val.get('ipblock', ''),
@@ -2282,16 +2314,23 @@ def ip_search(full=False):
     sortby = sort_mapping[form.sortby.data]
     query = create_query(form)
 
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
     if output == "list":
         outputfields = {'_id': 1}
     elif output == "short":  # short output format, only rep. score and tags are needed
-        outputfields = {'_id': 1, 'rep': 1, 'tags': 1}
+        outputfields = {'_id': 1, f'_rep_{rep_access}': 1, 'tags': 1}
     elif output == "json":  # normal output, get everything except 'events' (which are long and not needed)
-        outputfields = {'events': 0}
+        outputfields = {
+            'events': 0,
+            f'_rep_{"public" if g.ac("full_reputation") else "full"}': 0,
+            f'_threat_category_summary_{"public" if g.ac("full_categorization") else "full"}': 0
+        }
 
     try:
         results = mongo.db.ip.find(query, outputfields).limit(form.limit.data)  # note: limit=0 means no limit
         if sortby != "none":
+            if sortby == "rep":
+                sortby = f"_rep_{rep_access}"
             results.sort(sortby, 1 if form.asc.data else -1)
         results = list(results)
     except pymongo.errors.ServerSelectionTimeoutError:
@@ -2362,10 +2401,11 @@ def prefix(prefix, length):
         return Response(json.dumps(err), 503, mimetype='application/json')
 
     # Create a summary record
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
     sum_rep = 0.0
     ips = []
     for rec in results:
-        sum_rep += rec.get('rep', 0.0)
+        sum_rep += rec.get(f'_rep_{rep_access}', 0.0)
         ips.append(int2ipstr(rec['_id']))
 
     result = {
@@ -2409,9 +2449,12 @@ def bad_prefixes():
         err['error'] = 'Bad parameters'
         return Response(json.dumps(err), 400, mimetype='application/json')
 
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
+    rep_attr = f'_rep_{rep_access}'
+
     # Get the list of prefixes from database
     try:
-        cursor = mongo.db.bgppref.find({"rep": {"$gt": t}}, {"rep": 1}).sort("rep", -1).limit(limit)
+        cursor = mongo.db.bgppref.find({rep_attr: {"$gt": t}}, {rep_attr: 1}).sort(rep_attr, -1).limit(limit)
         results = list(cursor)
     except pymongo.errors.ServerSelectionTimeoutError:
         log_err.log('503_db_error')
@@ -2422,10 +2465,10 @@ def bad_prefixes():
     # Prepare output
     output = request.args.get('o', "json")
     if output == "json":
-        res_list = [{'prefix': res['_id'], 'rep': res['rep']} for res in results]
+        res_list = [{'prefix': res['_id'], 'rep': res[rep_attr]} for res in results]
         return Response(json.dumps(res_list), 200, mimetype='application/json')
     elif output == "text":
-        return Response('\n'.join(res['_id'] + '\t' + str(res['rep']) for res in results), 200, mimetype='text/plain')
+        return Response('\n'.join(res['_id'] + '\t' + str(res[rep_attr]) for res in results), 200, mimetype='text/plain')
     else:
         log_err.log('400_bad_request')
         err['err_n'] = 400
@@ -2494,10 +2537,12 @@ def bulk_request():
 
     results = {el: 0.0 for el in ip_list}
 
-    res = mongo.db.ip.find({"_id": {"$in": ip_list}}, {"_id": 1, "rep": 1})
+    rep_access = 'full' if g.ac('full_reputation') else 'public'
+
+    res = mongo.db.ip.find({"_id": {"$in": ip_list}}, {"_id": 1, f"_rep_{rep_access}": 1})
     if res:
         for ip in res:
-            results[ip['_id']] = ip.get('rep', 0.0)
+            results[ip['_id']] = ip.get(f'_rep_{rep_access}', 0.0)
 
     if f == 'text/plain':
         return Response(''.join([f'{round(results[val],4)}\n' for val in ip_list]), 200, mimetype='text/plain')
