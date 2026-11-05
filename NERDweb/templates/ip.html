@@ -262,23 +262,34 @@ Search at other sites: <a href="https://www.shodan.io/host/{{ ip }}" title="Sear
 
 {# OTX pulses #}
 {% if ipinfo.otx_pulses %}
-  <dt> OTX pulses </dt>
-  <dd class="scrollable">
+  {% set otx_pulses = namespace(showable=0) -%}
+  {% for otx_pulse in ipinfo.otx_pulses -%}
+      {% if otx_pulse.tlp == "clear" or (otx_pulse.tlp == "green" and ac('tlp-green')) or (otx_pulse.tlp == "amber" and ac('tlp-amber')) -%}
+          {% set otx_pulses.showable = otx_pulses.showable + 1 -%}
+      {% endif -%}
+  {% endfor -%}
+  {% if otx_pulses.showable > 0 %}
+    <dt> OTX pulses </dt>
+    <dd class="scrollable">
     {% for otx_pulse in ipinfo.otx_pulses %}
-    <div><b>[<a href="https://otx.alienvault.com/pulse/{{otx_pulse.pulse_id}}">{{ otx_pulse.pulse_id }}</a>] {{ otx_pulse.pulse_created }} | {{ otx_pulse.pulse_name }}</b>
-         <table style="padding-left: 30px; padding-bottom: 10px">
-          <tr><td>Author name:</td><td>{{ otx_pulse.author_name }}</td></tr>
-          <tr><td>Pulse modified:</td><td class="time" data-time={{ otx_pulse.pulse_modified|date_to_int }}>{{ otx_pulse.pulse_modified }}</td></tr>
-          <tr><td>Indicator created:</td><td class="time" data-time={{ otx_pulse.indicator_created|date_to_int }}>{{ otx_pulse.indicator_created }}</td></tr>
-          <tr><td>Indicator role:</td><td>{{ otx_pulse.indicator_role }}</td></tr>
-          <tr><td>Indicator title:</td><td>{{ otx_pulse.indicator_title }}</td></tr>
-          {% if otx_pulse.get('indicator_expiration')%}
-           <tr><td>Indicator expiration:</td><td class="time" data-time={{ otx_pulse.indicator_expiration|date_to_int }}>{{ otx_pulse.indicator_expiration }}</td></tr>
-          {% endif%}
-         </table>
-    </div>
+        {% if otx_pulse.tlp == "clear" or (otx_pulse.tlp == "green" and ac('tlp-green')) or (otx_pulse.tlp == "amber" and ac('tlp-amber')) %}
+            <div><b>[<a href="https://otx.alienvault.com/pulse/{{otx_pulse.pulse_id}}">{{ otx_pulse.pulse_id }}</a>] {{ otx_pulse.pulse_created }} | {{ otx_pulse.pulse_name }}</b>
+            <table style="padding-left: 30px; padding-bottom: 10px">
+            <tr><td>Author name:</td><td>{{ otx_pulse.author_name }}</td></tr>
+            <tr><td>TLP:</td><td>{{ otx_pulse.tlp }}</td></tr>
+            <tr><td>Pulse modified:</td><td class="time" data-time={{ otx_pulse.pulse_modified|date_to_int }}>{{ otx_pulse.pulse_modified }}</td></tr>
+            <tr><td>Indicator created:</td><td class="time" data-time={{ otx_pulse.indicator_created|date_to_int }}>{{ otx_pulse.indicator_created }}</td></tr>
+            <tr><td>Indicator role:</td><td>{{ otx_pulse.indicator_role }}</td></tr>
+            <tr><td>Indicator title:</td><td>{{ otx_pulse.indicator_title }}</td></tr>
+            {% if otx_pulse.get('indicator_expiration')%}
+            <tr><td>Indicator expiration:</td><td class="time" data-time={{ otx_pulse.indicator_expiration|date_to_int }}>{{ otx_pulse.indicator_expiration }}</td></tr>
+            {% endif%}
+            </table>
+            </div>
+        {% endif %}
     {% endfor%}
-  </dd>
+    </dd>
+  {% endif %}
 {% set pulses = ipinfo.pop('otx_pulses') %}
 {% endif %}
 
@@ -367,15 +378,22 @@ Search at other sites: <a href="https://www.shodan.io/host/{{ ip }}" title="Sear
 
 {# Event plot OTX PULSES -#}
 {% if pulses %}
+    {% set otx_data = [] %}
+    {% for otx_pulse in pulses %}
+        {% if otx_pulse.tlp == "clear" or (otx_pulse.tlp == "green" and ac('tlp-green')) or (otx_pulse.tlp == "amber" and ac('tlp-amber')) %}
+            {% set _ = otx_data.append(otx_pulse) %}
+        {% endif %}
+    {% endfor %}
+{% if otx_data %}
 <p class="caption">OTX pulses</p>
 <div class="chart-container" style="position: relative; width: 100%; ">
 <canvas id="plot-events-otx" width="100" height="300"></canvas>
 <script>
-  let otx_data = {{ pulses|tojson if pulses else [] }};
-  if (otx_data.length > 0)
-    $( function() {create_event_graph_otx('plot-events-otx', otx_data)} );
+  let otx_data = {{ otx_data|tojson }};
+  $( function() {create_event_graph_otx('plot-events-otx', otx_data)} );
 </script>
 </div>
+{% endif %}
 {% endif %}
 
 {% if ac('warden_alerts') %}

@@ -9,11 +9,11 @@ enabled_sources:
     - warden
     - dshield
     - blacklists
-    - otx
+    - otx/tlp-clear
     - misp/tlp-clear
   trusted:
+    - otx/tlp-green
     - misp/tlp-green
-    #- misp/tlp-amber
 
 # Reputation parameters (per source):
 #   coef_events:     Base value for the number of events used in the non-linear transformation for computing partial reputation (optional, default=0.5).

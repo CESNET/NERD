@@ -1184,6 +1184,14 @@ def ips():
                 dshield_events += dshield['reports']
             ip['_dshield_events'] = dshield_events
 
+            # Add number of "visible" OTX pulses (i.e. after filtering by TLP and user's access rights)
+            showable_otx_pulses = 0
+            for pulse in ip.get('otx_pulses', []):
+                tlp = pulse.get('tlp', 'green')
+                if tlp == "clear" or (tlp == "green" and g.ac('tlp-green')) or (tlp == "amber" and g.ac('tlp-amber')):
+                    showable_otx_pulses += 1
+            ip['_showable_otx_pulses'] = showable_otx_pulses
+
             # Add number of "visible" MISP events (i.e. after filtering by TLP and user's access rights)
             showable_misp_events = 0
             for misp_event in ip.get('misp_events', []):

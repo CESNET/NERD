@@ -14,11 +14,11 @@ enabled_sources:
     - warden
     - dshield
     - bl
-    - otx
+    - otx/tlp-clear
     - misp/tlp-clear
   trusted:
+    - otx/tlp-green
     - misp/tlp-green
-    #- misp/tlp-amber
 
 # Threat categorization
 # Structure:

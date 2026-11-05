@@ -120,7 +120,8 @@ class Reputation(NERDModule):
                 "_rep_warden",
                 "_rep_dshield",
                 "_rep_blacklists",
-                "_rep_otx",
+                "_rep_otx_public",
+                "_rep_otx_full",
                 "_rep_misp_public",
                 "_rep_misp_full",
             ],
@@ -148,7 +149,7 @@ class Reputation(NERDModule):
             make_handler(self.rep_otx),
             "ip",
             ("!every1d", "otx_pulses"),
-            ("_rep_otx",)
+            ("_rep_otx_public", "_rep_otx_full")
         )
         g.um.register_handler(
             make_handler(self.rep_misp),
@@ -166,7 +167,8 @@ class Reputation(NERDModule):
         p_ok_warden = (1 - (rec.get(f"_rep_warden", 0) * float(self.config.get(f"source_params.warden.trust_factor", 1)))) if "warden" in self.enabled_source_modules else 1
         p_ok_dshield = (1 - (rec.get(f"_rep_dshield", 0) * float(self.config.get(f"source_params.dshield.trust_factor", 1)))) if "dshield" in self.enabled_source_modules else 1
         p_ok_blacklists = (1 - (rec.get(f"_rep_blacklists", 0) * float(self.config.get(f"source_params.blacklists.trust_factor", 1)))) if "blacklists" in self.enabled_source_modules else 1
-        p_ok_otx = (1 - (rec.get(f"_rep_otx", 0) * float(self.config.get(f"source_params.otx.trust_factor", 1)))) if "otx" in self.enabled_source_modules else 1
+        p_ok_otx_public = (1 - (rec.get(f"_rep_otx_public", 0) * float(self.config.get(f"source_params.otx.trust_factor", 1)))) if "otx" in self.enabled_source_modules else 1
+        p_ok_otx_full = (1 - (rec.get(f"_rep_otx_full", 0) * float(self.config.get(f"source_params.otx.trust_factor", 1)))) if "otx" in self.enabled_source_modules else 1
         p_ok_misp_public = (1 - (rec.get(f"_rep_misp_public", 0) * float(self.config.get(f"source_params.misp.trust_factor", 1)))) if "misp" in self.enabled_source_modules else 1
         p_ok_misp_full = (1 - (rec.get(f"_rep_misp_full", 0) * float(self.config.get(f"source_params.misp.trust_factor", 1)))) if "misp" in self.enabled_source_modules else 1
 
@@ -174,7 +176,7 @@ class Reputation(NERDModule):
             p_ok_warden,
             p_ok_dshield,
             p_ok_blacklists,
-            p_ok_otx,
+            p_ok_otx_public,
             p_ok_misp_public
         ])
 
@@ -182,7 +184,7 @@ class Reputation(NERDModule):
             p_ok_warden,
             p_ok_dshield,
             p_ok_blacklists,
-            p_ok_otx,
+            p_ok_otx_full,
             p_ok_misp_full
         ])
 
@@ -247,17 +249,30 @@ class Reputation(NERDModule):
 
     def rep_otx(self, rec, today):
         """Handler function to compute partial reputation from OTX data"""
+        tlps_public = [s.split('/tlp-')[-1] for s in self.sources_public if s.startswith("otx")]
+        tlps_full = [s.split('/tlp-')[-1] for s in self.sources_full if s.startswith("otx")]
+        rep_public = partial_reputation(self.get_otx_data(rec, tlps_public), None, **self.source_params["otx"])
+        rep_full = partial_reputation(self.get_otx_data(rec, tlps_full), None, **self.source_params["otx"])
+        return [
+            ("set", f"_rep_otx_public", rep_public),
+            ("set", f"_rep_otx_full", rep_full)
+        ]
+
+    def get_otx_data(self, rec, allowed_tlps):
+        """Get the number of OTX pulses for each day of the date range"""
+        today = datetime.datetime.now(datetime.timezone.utc)
         date_range = self.source_params["otx"]["date_range"]
         if not (records := rec.get("otx_pulses")):
             return None
-        num_events = [0 for _ in range(date_range)]
+        num_pulses = [0 for _ in range(date_range)]
         for pulse in records:
+            if pulse["tlp"] not in allowed_tlps:
+                continue
             rec_date = pulse["pulse_created"].replace(tzinfo=datetime.timezone.utc) # timestamps in DB are offset-naive
             if (age := (today - rec_date).days) >= date_range:
                 continue
-            num_events[age] += 1
-        reputation = partial_reputation(num_events, None, **self.source_params["otx"])
-        return [("set", f"_rep_otx", reputation)]
+            num_pulses[age] += 1
+        return num_pulses
 
     def rep_misp(self, rec, today):
         """Handler function to compute partial reputation from MISP data"""
@@ -276,16 +291,13 @@ class Reputation(NERDModule):
         date_range = self.source_params["misp"]["date_range"]
         if not (records := rec.get("misp_events")):
             return None
-
         num_events = [0 for _ in range(date_range)]
         for misp_event in records:
             if misp_event["tlp"] not in allowed_tlps:
                 continue
-
             event_date = misp_event["date"]
             if event_date.tzinfo is None:
                 event_date = event_date.replace(tzinfo=datetime.timezone.utc)
-
             if (age := (today - event_date).days) >= date_range:
                 continue
             num_events[age] += 1
