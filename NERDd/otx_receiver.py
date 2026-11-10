@@ -158,7 +158,7 @@ def upsert_new_pulse(pulse, indicator):
 
     updates = [
         ('array_upsert', 'otx_pulses', {'pulse_id': pulse['id']}, updates),
-        ('setmax', '_ttl.otx', live_till),
+        ('setmax', f'_ttl.otx/tlp-{tlp}', live_till),
         ('setmax', 'last_activity', current_time)
     ]
 

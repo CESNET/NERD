@@ -306,7 +306,7 @@ def upsert_new_event(event, attrib, ip_addr, ip_role):
                 ('set', key, value) for key, value in new_event.items()
             ]
         ),
-        ('setmax', '_ttl.misp', live_till),
+        ('setmax', f'_ttl.misp/tlp-{tlp}', live_till),
         ('setmax', 'last_activity', new_event['date'])
     ]
 

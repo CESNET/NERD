@@ -866,6 +866,21 @@ def get_tags():
     return tags
 
 
+def get_src_ttl_map():
+    """Get the mapping of source names to lists of TTL tokens (based on user's permissions)"""
+    return {
+        "warden": ["warden"],
+        "bl": ["bl"],
+        "dshield": ["dshield"],
+        "otx": ["otx/tlp-clear"] + \
+               (["otx/tlp-green"] if g.ac('tlp-green') else []) + \
+               (["otx/tlp-amber"] if g.ac('tlp-amber') else []),
+        "misp": ["misp/tlp-clear"] + \
+                (["misp/tlp-green"] if g.ac('tlp-green') else []) + \
+                (["misp/tlp-amber"] if g.ac('tlp-amber') else []),
+    }
+
+
 class IPFilterForm(FlaskForm):
     subnet = StringField('', [validators.Optional(), subnet_validator], filters=[strip_whitespace])
     ip_list = TextAreaField('', [validators.Optional(), nonempty_ip_list_validator], filters=[find_all_ips_and_cirds])
@@ -922,8 +937,9 @@ class IPFilterForm(FlaskForm):
         # Load numbers of IPs per data source (also precomputed in DB)
         #  (Numbers of IPs per source are computed from TTL tokens; list of sources to show is hard-coded, since
         #   we don't want to show all used TTL token IDs as data sources.)
-        cnt_by_source = {item["_id"]: item["n"] for item in mongo.db.n_ip_by_ttl.find()}
-        self.source.choices = [(src_id, '{} ({})'.format(src_name, int(cnt_by_source.get(src_id, 0)))) for src_id,src_name in SOURCE_NAMES.items()]
+        cnt_by_ttl = {item["_id"]: int(item["n"]) for item in mongo.db.n_ip_by_ttl.find()}
+        cnt_by_source = {src: sum(cnt_by_ttl.get(token, 0) for token in ttl) for src, ttl in get_src_ttl_map().items()}
+        self.source.choices = [(src_id, '{} ({})'.format(src_name, cnt_by_source[src_id])) for src_id, src_name in SOURCE_NAMES.items()]
 
         # Load categorization config to get list of all categories
         self.tc_role.choices = [("src", "Source"), ("dst", "Destination")]
@@ -1004,7 +1020,14 @@ def create_query(form):
             queries.append( {'_id': {'$exists': False}} ) # ASN not in DB, add query which is always false to get no results
     if form.source.data:
         op = '$and' if (form.source_op.data == "and") else '$or'
-        queries.append( {op: [{'_ttl.' + s.lower(): {'$exists': True}} for s in form.source.data]} )
+        src_ttl_mapping = get_src_ttl_map()
+        queries.append({
+            op: [
+                {'$or': [{f'_ttl.{token}': {'$exists': True}}
+                for token in src_ttl_mapping.get(src, [])]}
+                for src in form.source.data
+            ]
+        })
     if form.cat.data:
         op = '$and' if (form.cat_op.data == "and") else '$or'
         queries.append({op: [{'events.cat': cat} for cat in form.cat.data]})
