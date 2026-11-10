@@ -1637,15 +1637,17 @@ def misp_event(event_id=None):
         return make_response("ERROR: Missing or invalid MISP event ID", 404)
 
     try:
-        event = misp_inst.search(controller="events", eventid=int(event_id))
+        event = misp_inst.get_event(int(event_id))['Event']
     except Exception:
         return render_template('misp_event.html', error="Failed to fetch event from MISP instance")
+
+    # Check distribution level (allow only 'All/Connected communities')
+    if event.get('distribution') not in (2, 3):
+        return render_template('misp_event.html', error="Event distribution is restricted")
 
     if not event:
         return render_template('misp_event.html', error="Event does not exist in MISP instance")
     else:
-        event = event[0]['Event']
-
         # find tlp tag, if tlp tag is not used, set green as default
         tlp = "green"
         for tag in event.get('Tag', []):
