@@ -42,34 +42,48 @@ db_file = workdir / "layer3intel.db"
 residential_proxies_file = workdir / "residential_proxies.csv.gz"
 providers_file = workdir / "provider_map.csv"
 data_files = {
-    "residential_proxies.csv.gz": residential_proxies_file,
-    "provider_map.csv": providers_file,
+    "residential_proxies": residential_proxies_file,
+    "provider_map": providers_file,
 }
 
 # Load config
 logger.info("Loading config file {}".format(args.config))
 config = read_config(args.config)
-l3i_url = config.get('layer3intel', {}).get('base_url')
-l3i_username = config.get('layer3intel', {}).get('username')
-l3i_password = config.get('layer3intel', {}).get('password')
+l3i_url = config.get('layer3intel.base_url').rstrip("/")
+l3i_api_key = config.get('layer3intel.api_key')
 
-def download_file(session: requests.Session, remote_name: str, local_path: Path) -> bool:
+
+def get_remote_etags(session: requests.Session) -> dict:
+    """
+    Get current ETags of all feed files from the /status endpoint.
+
+    Returns: dict route -> etag
+    """
+    response = session.get(f"{l3i_url}/status", timeout=HTTP_TIMEOUT, verify=(not args.insecure))
+    response.raise_for_status()
+    return {f["route"]: f.get("etag") for f in response.json().get("files", [])}
+
+
+def download_file(session: requests.Session, remote_name: str, local_path: Path, remote_etag: str = None) -> bool:
     """
     Download file if it has changed.
 
     Returns:
         True  -> downloaded
-        False -> server returned 304 Not Modified
+        False -> unchanged (ETag from /status matches the local one, or server returned 304 Not Modified)
     """
 
     headers = {}
     etag_file = etag_dir / (remote_name + ".etag")
-    if etag_file.exists():
-        headers["If-None-Match"] = etag_file.read_text().strip()
+    local_etag = etag_file.read_text().strip() if etag_file.exists() else None
+    if local_etag and local_path.exists():
+        if remote_etag and remote_etag == local_etag:
+            logger.debug(f"{remote_name}: unchanged")
+            return False
+        headers["If-None-Match"] = local_etag
 
     with session.get(
         f"{l3i_url}/{remote_name}",
-        auth=(l3i_username, l3i_password),
         headers=headers,
         stream=True,
         timeout=HTTP_TIMEOUT,
@@ -87,7 +101,7 @@ def download_file(session: requests.Session, remote_name: str, local_path: Path)
                     f.write(chunk)
         os.replace(tmp, local_path)
 
-        etag = response.headers.get("ETag")
+        etag = response.headers.get("ETag") or remote_etag
         if etag:
             etag_file.write_text(etag)
 
@@ -177,8 +191,10 @@ def main():
     changed = False
     try:
         with requests.Session() as session:
+            session.headers["Authorization"] = f"Bearer {l3i_api_key}"
+            remote_etags = get_remote_etags(session)
             for remote_name, local_path in data_files.items():
-                changed |= download_file(session, remote_name, local_path)
+                changed |= download_file(session, remote_name, local_path, remote_etags.get(remote_name))
     except Exception:
         logger.exception("Failed to download data files")
         return

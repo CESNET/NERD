@@ -128,9 +128,8 @@ pdns:
 
 # (Optional) Layer3 Intel residential proxy feed
 layer3intel:
-  base_url: "https://data.layer3intel.com:45190"
-  username: ""
-  password: ""
+  base_url: "https://api.layer3intel.com/feed/v1"
+  api_key: "abcd123"
 
 # Parameters for sending emails
 # Available params: server, port, tls (true/false), username, password, sender, recipients (list<str>)
