@@ -1642,7 +1642,7 @@ def misp_event(event_id=None):
         return render_template('misp_event.html', error="Failed to fetch event from MISP instance")
 
     # Check distribution level (allow only 'All/Connected communities')
-    if event.get('distribution') not in (2, 3):
+    if int(event.get('distribution')) not in (2, 3):
         return render_template('misp_event.html', error="Event distribution is restricted")
 
     if not event:

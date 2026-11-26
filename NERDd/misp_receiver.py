@@ -286,7 +286,7 @@ def upsert_new_event(event, attrib, ip_addr, ip_role):
     #    3 -> All communities
     #    4 -> Sharing group
     #    5 -> Inherit event's distribution (only for attributes)
-    if event.get('distribution') not in (2, 3) or attrib.get('distribution') not in (2, 3, 5):
+    if int(event.get('distribution')) not in (2, 3) or int(attrib.get('distribution')) not in (2, 3, 5):
         return
 
     new_event = create_new_event(event, ip_role, get_sightings_for_nerd(attrib.get('Sighting')))
