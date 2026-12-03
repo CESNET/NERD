@@ -12,7 +12,7 @@ import os
 import sys
 from ipaddress import IPv4Address, AddressValueError
 
-from pymisp import ExpandedPyMISP
+from pymisp import PyMISP
 
 # Add to path the "one directory above the current file location" to find modules from "common"
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
@@ -70,7 +70,7 @@ categorization_cfg_file = os.path.join(config_base_path, 'threat_categorization.
 logger.info("Loading config file {}".format(categorization_cfg_file))
 config.update(read_config(categorization_cfg_file))
 categorization_config = {
-    "categories": config.get('threat_categorization'),
+    "categories": config.get('threat_categories'),
     "malware_families": read_config(config.get('malpedia_family_list_path'))
 }
 
@@ -94,10 +94,7 @@ misp_verify_cert = config.get('misp.verify_cert', True)  # path to CA bundle to 
                                                          # disable cert verification, or True to use default CA bundle
                                                          # (passed to "requests" as "verify" parameter)
 
-misp_inst = ExpandedPyMISP(misp_url, misp_key, misp_verify_cert)
-
-# if some error occures in ip processing, add it to list and try to process it again at the end of the script
-error_ip = {}
+misp_inst = PyMISP(misp_url, misp_key, misp_verify_cert)
 
 SIGHTING_DICT = {'0': "positive", '1': "false positive", '2': "expired attribute"}
 THREAT_LEVEL_DICT = {'1': "High", '2': "Medium", '3': "Low", '4': "Undefined"}
@@ -314,11 +311,14 @@ def create_new_event(ip_addr, event):
 
     # get name and colour Tags on event level
     for tag in event.get('Tag', []):
-        if not tag['name'].startswith("tlp"):
-            new_event['tag_list'].append({'name': tag['name'], 'colour': tag['colour']})
+        tag_name = tag.get('name', '')
+        if not tag_name.lower().startswith("tlp:"):
+            new_event['tag_list'].append({'name': tag_name, 'colour': tag['colour']})
         else:
-            # tlp tag looks like tlp:white
-            new_event['tlp'] = tag['name'][4:]
+            tlp = tag_name[4:].lower()
+            if tlp == "white":
+                tlp = "clear"  # TLP:WHITE was renamed to TLP:CLEAR in TLP 2.0
+            new_event['tlp'] = tlp
 
     return new_event
 
@@ -337,7 +337,7 @@ def process_ip(ip_addr, ip_info):
     Save all info about IP address in NERD
     :param ip_addr: IP address which is being processed
     :param ip_info: All info about IP address, which will be stored in MISP
-    :return: None
+    :return: Task result ("added", "updated", "unchanged" or "error")
     """
     logger.debug("Processing IP: {}".format(ip_addr))
     update_requests = []
@@ -347,7 +347,7 @@ def process_ip(ip_addr, ip_info):
         db_entity = db.get("ip", ip_addr)
     except ValueError:
         logger.error("ERROR: " + ip_addr, exc_info=True)
-        return None
+        return "error"
 
     # deduplicate IP events, where there was duplicate source IP and check if IP in the event is not src and dst at the
     # same time
@@ -372,15 +372,17 @@ def process_ip(ip_addr, ip_info):
     # aggregated threat category classification records
     threat_category = {}
 
-    # create all misp events and save the youngest datetime of the event for keep alive token
+    # create all misp events and save the youngest datetime of the events for each TLP level (keep alive tokens)
     events = []
-    youngest_date = datetime(year=2000, month=1, day=1, hour=0, minute=0, second=0)
+    youngest_dates = {}  # tlp -> youngest event date
     for event_info in deduplicated_events:
         new_event = create_new_event(ip_addr, event_info)
-        if new_event is not None:
-            events.append(new_event)
-        if youngest_date < new_event['date']:
-            youngest_date = new_event['date']
+        if new_event is None:
+            continue
+        events.append(new_event)
+        tlp = new_event['tlp']
+        if tlp not in youngest_dates or youngest_dates[tlp] < new_event['date']:
+            youngest_dates[tlp] = new_event['date']
 
         attrib = {'type': '', 'value': '', 'comment': ''}  # TODO get attrib info from misp
         ip_role = event_info.get('role', "")
@@ -396,20 +398,24 @@ def process_ip(ip_addr, ip_info):
             if date not in threat_category[role][id]:
                 threat_category[role][id][date] = {}
             if 'n_reports' not in threat_category[role][id][date]:
-                threat_category[role][id][date]['n_reports'] = 0
+                threat_category[role][id][date]['n_reports'] = {}  # tlp -> n_reports
             if 'subcategories' not in threat_category[role][id][date]:
                 threat_category[role][id][date]['subcategories'] = {}
             for subcategory in subcategories:
                 old = threat_category[role][id][date]['subcategories'].get(subcategory, [])
                 new = subcategories[subcategory]
                 threat_category[role][id][date]['subcategories'][subcategory] = list(set(old + new))
-            threat_category[role][id][date]['n_reports'] += 1
+            n_reports = threat_category[role][id][date]['n_reports']
+            n_reports[tlp] = n_reports.get(tlp, 0) + 1
 
     # threat category updates
     for role in threat_category:
         for id in threat_category[role]:
             for date in threat_category[role][id]:
-                n_reports = threat_category[role][id][date]['n_reports']
+                n_reports_updates = [
+                    ('add', f'src.misp/tlp-{tlp}', n_reports)
+                    for tlp, n_reports in threat_category[role][id][date]['n_reports'].items()
+                ]
                 subcategory_updates = []
                 for subcategory, values in threat_category[role][id][date]['subcategories'].items():
                     subcategory_updates.append(('extend_set', subcategory, values))
@@ -417,23 +423,26 @@ def process_ip(ip_addr, ip_info):
                     'array_upsert',
                     '_threat_category',
                     {'d': date, 'c': id},
-                    [('add', 'src.misp', n_reports), *subcategory_updates]
+                    [*n_reports_updates, *subcategory_updates]
                 )]
 
     if events:
-        live_till = youngest_date + timedelta(days=inactive_ip_lifetime)
-        if db_entity is not None:
-            # compare 'misp_events' attrib from NERD with events list, if not same --> insert, else do not insert
-            if db_entity.get('misp_events', {}) != events:
-                # construct new update request and send it
-                update_requests += [('set', 'misp_events', events), ('set', '_ttl.misp', live_till),
-                                   ('setmax', 'last_activity', youngest_date)]
-                tq.put_task('ip', ip_addr, update_requests, "misp_updater")
-        else:
-            # ip address not even in NERD --> insert it
-            update_requests += [('set', 'misp_events', events), ('set', '_ttl.misp', live_till), ('setmax',
-                                                                'last_activity', youngest_date)]
+        # keep alive tokens, one for each TLP level
+        ttl_updates = [
+            ('set', f'_ttl.misp/tlp-{tlp}', youngest_date + timedelta(days=inactive_ip_lifetime))
+            for tlp, youngest_date in youngest_dates.items()
+        ]
+        # insert if IP address is not in NERD yet or if its 'misp_events' differ from the events list
+        if db_entity is None or db_entity.get('misp_events', {}) != events:
+            update_requests += [
+                ('set', 'misp_events', events),
+                ('setmax', 'last_activity', max(youngest_dates.values())),
+                *ttl_updates
+            ]
             tq.put_task('ip', ip_addr, update_requests, "misp_updater")
+            return "added" if db_entity is None else "updated"
+        return "unchanged"
+    return "error"
 
 
 def main():
@@ -463,13 +472,12 @@ def main():
     ip_all_selected_interval = get_all_ip_interval()
     logger.info("Loaded {} IPs, checking and updating corresponding NERD records ...".format(len(ip_all_selected_interval)))
 
+    ip_counts = {"added": 0, "updated": 0, "unchanged": 0, "error": 0}
     for ip_addr, ip_info in ip_all_selected_interval.items():
-        process_ip(ip_addr, ip_info)
+        result = process_ip(ip_addr, ip_info)
+        ip_counts[result] += 1
 
-    # try to process IPs, which was not processed correctly
-    for ip_addr, role in error_ip.items():
-        process_ip(ip_addr, role)
-
+    logger.info("Results: {added} IPs added, {updated} IPs updated, {unchanged} IPs unchanged, {error} errors".format(**ip_counts))
     logger.info("Done")
 
 
