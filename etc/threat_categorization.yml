@@ -7,6 +7,19 @@ role_colors:
   src: "#ffaa66" # light orange
   dst: "#ff595b" # light red
 
+# List of enabled sources
+# Categorization summary will only include data from enabled sources
+enabled_sources:
+  public:
+    - warden
+    - dshield
+    - bl
+    - otx/tlp-clear
+    - misp/tlp-clear
+  trusted:
+    - otx/tlp-green
+    - misp/tlp-green
+
 # Threat categorization
 # Structure:
 #   dict{category ID -> category parameters}

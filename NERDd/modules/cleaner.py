@@ -1,10 +1,12 @@
 """
 NERD module clearing old entries from entity records.
 """
+import os
 import logging
 from datetime import datetime, timedelta
 
 from core.basemodule import NERDModule
+import common.config
 import g
 
 
@@ -22,6 +24,8 @@ class Cleaner(NERDModule):
 
         max_event_history = g.config.get("max_event_history")
         self.max_event_history = timedelta(days=max_event_history)
+        p_bl_config = common.config.read_config(os.path.join(g.config_base_path, g.config.get("p_bl_config")))
+        self.p_bl = [bl['id'] for bl in p_bl_config['iplists']]
 
         g.um.register_handler(
             self.clear_events,
@@ -70,7 +74,7 @@ class Cleaner(NERDModule):
     def clear_events(self, ekey, rec, updates):
         """
         Handler function to clear old Warden events metadata.
-        
+
         Remove all items under events with "date" older then current
         day minus 'max_event_history' days.
         """
@@ -89,7 +93,7 @@ class Cleaner(NERDModule):
                 actions.append( ('array_remove', 'events', {'date': evtrec['date'], 'node': evtrec['node'], 'cat': evtrec['cat']}) )
             else:
                 num_events += evtrec['n']
-        
+
         # Set new total number of events
         if actions:
             actions.append(('set', 'events_meta.total', num_events))
@@ -124,7 +128,7 @@ class Cleaner(NERDModule):
         """
         Handler function to clear old blacklist data.
 
-        Set bl[].v to 0 for all blacklists where the IP was last seen more than one day ago.
+        Set bl[].v to 0 for all primary blacklists where the IP was last seen more than one day ago.
         """
         etype, key = ekey
         if etype != 'ip':
@@ -134,7 +138,7 @@ class Cleaner(NERDModule):
         actions = []
 
         for blrec in rec.get('bl', []):
-            if blrec['t'] < cut_time and blrec['v'] == 1:
+            if blrec['n'] in self.p_bl and blrec['t'] < cut_time and blrec['v'] == 1:
                 actions.append(('array_update', 'bl', {'n': blrec['n']}, [('set', 'v', 0)]))
 
         if actions:
@@ -144,7 +148,7 @@ class Cleaner(NERDModule):
     def clear_bl_hist(self, ekey, rec, updates):
         """
         Handler function to clear old blacklist data.
-        
+
         Remove all items from bl[].h arrays with date older then current
         day minus 'max_event_history' days.
         """
@@ -165,7 +169,7 @@ class Cleaner(NERDModule):
             elif len(newlist) != len(blrec['h']):
                 # If something was removed, replace the list in the record with the new one
                 actions.append( ('array_update', 'bl', {'n': blrec['n']}, [('set', 'h', newlist)]) )
-        
+
         # Domain blacklists
         for blrec in rec.get('dbl', []):
             # Create a new list without the old records
@@ -194,7 +198,7 @@ class Cleaner(NERDModule):
 
         cut_time = datetime.utcnow()-timedelta(days=30)-self.max_event_history
         actions = []
-        
+
         for otx_pulse in rec.get('otx_pulses', []):
             if (otx_pulse.get('indicator_expiration') and (otx_pulse.get('indicator_expiration') < cut_time)) or ((otx_pulse.get('indicator_expiration') is None) and (otx_pulse.get('indicator_created') < cut_time)):
                 actions.append(('array_remove', 'otx_pulses', {'pulse_id': otx_pulse['pulse_id']}))

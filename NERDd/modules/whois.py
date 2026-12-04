@@ -104,21 +104,21 @@ class WhoIS(NERDModule):
             self.getASNInfo,
             'asn',
             ('!NEW',),
-            ('name', 'rep', 'rir', 'org')
+            ('name', '_rep_public', '_rep_full', 'rir', 'org')
         )
 
         g.um.register_handler(
             self.getBGPPrefInfo,
             'bgppref',
             ('!NEW',),
-            ('rep',)
+            ('_rep_public', '_rep_full')
         )
 
         g.um.register_handler(
             self.getBlockInfo,
             'ipblock',
             ('!NEW',),
-            ('name', 'rep', 'rir', 'descr', 'org', 'status')
+            ('name', '_rep_public', '_rep_full', 'rir', 'descr', 'org', 'status')
         )
 
         g.um.register_handler(
@@ -380,7 +380,8 @@ class WhoIS(NERDModule):
             return None
 
         actions = []
-        actions.append(('set', 'rep', 0))
+        actions.append(('set', '_rep_public', 0))
+        actions.append(('set', '_rep_full', 0))
 
         return actions
 
@@ -394,7 +395,8 @@ class WhoIS(NERDModule):
 
         data_dict = {}
         actions = []
-        actions.append(('set', 'rep', 0))
+        actions.append(('set', '_rep_public', 0))
+        actions.append(('set', '_rep_full', 0))
         if reserved:
             actions.append(('set', 'rir', ('Reserved:' + rir) if rir else 'none'))
         else:
@@ -456,7 +458,8 @@ class WhoIS(NERDModule):
             return actions
 
         rir = ip_block_data['rir']
-        actions.append(('set', 'rep', 0))
+        actions.append(('set', '_rep_public', 0))
+        actions.append(('set', '_rep_full', 0))
 
         if reserved:
             actions.append(('set', 'rir', 'Reserved:' + rir))

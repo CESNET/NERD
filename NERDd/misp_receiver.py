@@ -286,11 +286,12 @@ def upsert_new_event(event, attrib, ip_addr, ip_role):
     #    3 -> All communities
     #    4 -> Sharing group
     #    5 -> Inherit event's distribution (only for attributes)
-    if event.get('distribution') not in (2, 3) or attrib.get('distribution') not in (2, 3, 5):
+    if int(event.get('distribution')) not in (2, 3) or int(attrib.get('distribution')) not in (2, 3, 5):
         return
 
     new_event = create_new_event(event, ip_role, get_sightings_for_nerd(attrib.get('Sighting')))
     live_till = new_event['date'] + timedelta(days=inactive_ip_lifetime)
+    tlp = new_event['tlp']
 
     # misp event updates
     updates = [
@@ -305,7 +306,7 @@ def upsert_new_event(event, attrib, ip_addr, ip_role):
                 ('set', key, value) for key, value in new_event.items()
             ]
         ),
-        ('setmax', '_ttl.misp', live_till),
+        ('setmax', f'_ttl.misp/tlp-{tlp}', live_till),
         ('setmax', 'last_activity', new_event['date'])
     ]
 
@@ -318,7 +319,7 @@ def upsert_new_event(event, attrib, ip_addr, ip_role):
             'array_upsert',
             '_threat_category',
             {'d': category_data['date'], 'c': category_data['id']},
-            [('add', 'src.misp', 1), *subcategory_updates]
+            [('add', f'src.misp/tlp-{tlp}', 1), *subcategory_updates]
         ))
 
     logger.debug(f"Updates for {ip_addr}:\n{updates}")

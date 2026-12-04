@@ -12,6 +12,9 @@ from copy import deepcopy
 import datetime
 import os
 
+SUBCATEGORY_MAX_LENGTH = 10
+DATE_RANGE = 14
+
 
 def nonlin(val, coef=0.5, max=20):
     """Nonlinear transformation of [0,inf) to [0,1)"""
@@ -29,17 +32,19 @@ class ThreatCategorySummary(NERDModule):
     def __init__(self):
         categorization_config_file = os.path.join(g.config_base_path, g.config.get("threat_categorization_config"))
         self.config = common.config.read_config(categorization_config_file)
+        self.sources_public = self.config.get('enabled_sources.public')
+        self.sources_full = self.sources_public + self.config.get('enabled_sources.trusted')
 
         g.um.register_handler(
-            self.create_summary,  # function (or bound method) to call
+            self.threat_category_summary,  # function (or bound method) to call
             'ip',  # entity type
             ('_threat_category', '!every1d'),  # tuple/list/set of attributes to watch (their update triggers call of the registered method)
-            ('_threat_category_summary',)  # tuple/list/set of attributes the method may change
+            ('_threat_category_summary_public', '_threat_category_summary_full')  # tuple/list/set of attributes the method may change
         )
 
-    def create_summary(self, ekey, rec, updates):
+    def threat_category_summary(self, ekey, rec, updates):
         """
-        Summarize threat caregory records - group records by category
+        Summarize threat category records - group records by category
                                           - get total number of reports for each source module
                                           - compute confidence
 
@@ -57,8 +62,12 @@ class ThreatCategorySummary(NERDModule):
 
         if '_threat_category' not in rec:
             return None # No threat category records, nothing to do
+        return [
+            ('set', '_threat_category_summary_public', self.create_summary(rec, self.sources_public)),
+            ('set', '_threat_category_summary_full', self.create_summary(rec, self.sources_full))
+        ]
 
-        subcategory_max_length = 10
+    def create_summary(self, rec, enabled_sources):
         grouped_by_category = {}
         for record in rec['_threat_category']:
             cat = record['c']
@@ -69,10 +78,9 @@ class ThreatCategorySummary(NERDModule):
             # limit the number of subcategory values in each record
             for key, values in record.items():
                 if type(record[key]) is list:
-                    record[key] = record[key][:subcategory_max_length]
+                    record[key] = record[key][:SUBCATEGORY_MAX_LENGTH]
 
         today = datetime.datetime.utcnow().date()
-        DATE_RANGE = 14
         summary = []
 
         for cat, records in grouped_by_category.items():
@@ -94,12 +102,15 @@ class ThreatCategorySummary(NERDModule):
                 if record_age_days >= DATE_RANGE:
                     continue
                 daily_reports = 0
-                for source in record['src']:
-                    if source not in sources:
-                        sources[source] = 0
-                    sources[source] += record['src'][source]
-                    daily_reports += record['src'][source]
-                daily_confidence = nonlin(daily_reports) * nonlin(len(record['src']))
+                for src_full in record['src']:
+                    if src_full not in enabled_sources:
+                        continue
+                    src = src_full.split('/')[0]
+                    if src not in sources:
+                        sources[src] = 0
+                    sources[src] += record['src'][src_full]
+                    daily_reports += record['src'][src_full]
+                daily_confidence = nonlin(daily_reports) * nonlin(len(sources))
                 weight = float(DATE_RANGE - record_age_days) / DATE_RANGE
                 sum_weight += weight
                 confidence += daily_confidence * weight
@@ -113,7 +124,7 @@ class ThreatCategorySummary(NERDModule):
             if confidence > 0:
                 cat_summary['conf'] = round(confidence / sum_weight, 2)
                 cat_summary['src'] = sources
-                cat_summary['s'] = {k: list(v)[:subcategory_max_length] for k, v in subcategories.items()}
+                cat_summary['s'] = {k: list(v)[:SUBCATEGORY_MAX_LENGTH] for k, v in subcategories.items()}
                 summary.append(cat_summary)
         summary = sorted(summary, key=lambda rec: rec['conf'], reverse=True)
-        return [('set', '_threat_category_summary', summary)]
+        return summary

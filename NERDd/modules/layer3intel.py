@@ -49,7 +49,7 @@ class Layer3Intel(NERDModule):
     def handler(self, ekey, rec, updates):
         """
         Look up IP in Layer3 Intel data feed (stored locally in SQLite DB).
-        If found, set/update last seen timestamp and other attributes, otherwise don't set anything.
+        If found, set/update last seen timestamp and other attributes, otherwise delete the whole 'l3i' key.
 
         Arguments:
         ekey -- two-tuple of entity type and key, e.g. ('ip', '192.0.2.42')
@@ -85,7 +85,7 @@ class Layer3Intel(NERDModule):
 
             row = cur.fetchone()
             if not row:
-                return None
+                return [('remove', 'l3i')]  # IP not found, remove the 'l3i' attribute
             last_seen, percent_days_seen, provider_ids = row
 
             # Map provider IDs to names

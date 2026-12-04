@@ -7,9 +7,14 @@
 
 # Generate list of IPs and reputation scores every hour
 # (generate to a temp file and rename to avoid clients reading an incomplete file)
-00 * * * * nerd /nerd/scripts/generate_ip_rep_list.sh > /data/web_data/ip_rep.csv.tmp && mv /data/web_data/ip_rep.csv{.tmp,}
-00 * * * * nerd /nerd/scripts/generate_blocklist.sh 0.5 | sort -n > /data/web_data/bad_ips.txt.tmp && mv /data/web_data/bad_ips.txt{.tmp,}
-00 * * * * nerd /nerd/scripts/generate_blocklist.sh 0.2 | sort -n > /data/web_data/bad_ips_med_conf.txt.tmp && mv /data/web_data/bad_ips_med_conf.txt{.tmp,}
+# Public version (data from public sources only)
+00 * * * * nerd /nerd/scripts/generate_ip_rep_list.sh public > /data/web_data/ip_rep.csv.public.tmp && mv /data/web_data/ip_rep.csv.public{.tmp,}
+00 * * * * nerd /nerd/scripts/generate_blocklist.sh 0.5 public | sort -n > /data/web_data/bad_ips.txt.public.tmp && mv /data/web_data/bad_ips.txt.public{.tmp,}
+00 * * * * nerd /nerd/scripts/generate_blocklist.sh 0.2 public | sort -n > /data/web_data/bad_ips_med_conf.txt.public.tmp && mv /data/web_data/bad_ips_med_conf.txt.public{.tmp,}
+# Full version (data from all sources)
+00 * * * * nerd /nerd/scripts/generate_ip_rep_list.sh full > /data/web_data/ip_rep.csv.full.tmp && mv /data/web_data/ip_rep.csv.full{.tmp,}
+00 * * * * nerd /nerd/scripts/generate_blocklist.sh 0.5 full | sort -n > /data/web_data/bad_ips.txt.full.tmp && mv /data/web_data/bad_ips.txt.full{.tmp,}
+00 * * * * nerd /nerd/scripts/generate_blocklist.sh 0.2 full | sort -n > /data/web_data/bad_ips_med_conf.txt.full.tmp && mv /data/web_data/bad_ips_med_conf.txt.full{.tmp,}
 
 # Generate lists of IPs and their categories every hour
 00 * * * * nerd python3 /nerd/scripts/generate_ip_category_files.py --threshold 0.2 --output /data/web_data

@@ -118,10 +118,13 @@ def create_new_pulse(pulse, indicator):
     :param indicator: OTX pulse's indicator from which are the information taken
     :return: pulse dictionary ('otx_pulse')
     """
+    if (tlp := pulse['tlp']) == "white":
+        tlp = "clear" # rename TLP:WHITE to TLP:CLEAR for consistency with MISP events
     new_pulse = {
         'pulse_id': pulse['id'],
         'pulse_name': pulse['name'],
         'author_name': pulse['author_name'],
+        'tlp': tlp,
         'pulse_created': parse_datetime(pulse['created']),
         'pulse_modified': parse_datetime(pulse['modified']),
         'indicator_created': parse_datetime(indicator['created']),
@@ -142,6 +145,7 @@ def upsert_new_pulse(pulse, indicator):
     """
     new_pulse = create_new_pulse(pulse, indicator)
     ip_addr = indicator['indicator']
+    tlp = new_pulse['tlp']
     # create update sets for NERD queue
     updates = []
     for k, v in new_pulse.items():
@@ -154,7 +158,7 @@ def upsert_new_pulse(pulse, indicator):
 
     updates = [
         ('array_upsert', 'otx_pulses', {'pulse_id': pulse['id']}, updates),
-        ('setmax', '_ttl.otx', live_till),
+        ('setmax', f'_ttl.otx/tlp-{tlp}', live_till),
         ('setmax', 'last_activity', current_time)
     ]
 
@@ -167,7 +171,7 @@ def upsert_new_pulse(pulse, indicator):
             'array_upsert',
             '_threat_category',
             {'d': category_data['date'], 'c': category_data['id']},
-            [('add', 'src.otx', 1), *subcategory_updates]
+            [('add', f'src.otx/tlp-{tlp}', 1), *subcategory_updates]
         ))
 
     # put task in queue
